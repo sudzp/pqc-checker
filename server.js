@@ -4,8 +4,13 @@ const dns = require('dns').promises;
 const net = require('net');
 const { execFile } = require('child_process');
 
-const OPENSSL = process.env.OPENSSL_BIN || 'openssl';
-const PORT = process.env.PORT || 3000;
+const OPENSSL = process.env.OPENSSL_BIN || '/usr/bin/openssl';
+const PORT = process.env.PORT || 80;
+
+// Use only the container's own OpenSSL libraries, never injected runtime paths.
+const OPENSSL_ENV = { ...process.env };
+delete OPENSSL_ENV.LD_PRELOAD;
+delete OPENSSL_ENV.LD_LIBRARY_PATH;
 
 // Block internal addresses so the site cannot be used to probe your network
 const blocked = new net.BlockList();
@@ -31,7 +36,7 @@ function sClient(host, ip, family, extra) {
   const args = ['s_client', '-connect', target, '-servername', host,
     '-verify_hostname', host, ...extra, '-brief'];
   return new Promise(resolve => {
-    const child = execFile(OPENSSL, args, { timeout: 10000 }, (err, out, errOut) =>
+    const child = execFile(OPENSSL, args, { timeout: 10000, env: OPENSSL_ENV }, (err, out, errOut) =>
       resolve(`${out}\n${errOut}`));
     child.stdin.on('error', () => {});
     child.stdin.end();
@@ -74,6 +79,8 @@ async function check(host) {
   const { address, family } = addrs.find(a => a.family === 4) || addrs[0];
 
   let raw = await sClient(host, address, family, tls13('X25519MLKEM768'));
+  if (/symbol lookup error|error while loading shared libraries|openssl: not found|No such file or directory/i.test(raw))
+    throw new Error(`OpenSSL could not run on the server: ${raw.trim()}`);
   let result = parse(raw);
   const pqc = result.connected && result.group === 'X25519MLKEM768';
   if (!result.connected) {
@@ -109,7 +116,7 @@ http.createServer(async (req, res) => {
   finally { running--; }
 }).listen(PORT, () => {
   console.log(`http://localhost:${PORT}`);
-  execFile(OPENSSL, ['version'], (e, v) => {
+  execFile(OPENSSL, ['version'], { env: OPENSSL_ENV }, (e, v) => {
     const [maj, min] = (v?.match(/(\d+)\.(\d+)/) || [0, 0, 0]).slice(1).map(Number);
     if (e || maj < 3 || (maj === 3 && min < 5))
       console.warn(`WARNING: OpenSSL 3.5+ is required for X25519MLKEM768. Found: ${v || 'none'}`);
