@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Post Quantum Cryptography checker</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f3f6fb,#101a2b);--card:light-dark(#fff,#18253b);--ink:light-dark(#14213d,#e8eefb);--line:light-dark(#cbd5e6,#34466a);--ok:light-dark(#08735a,#56d6b0);--bad:light-dark(#b3261e,#ff9a92);--warn:light-dark(#8a6500,#ffd54a)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:50rem;margin:auto;padding:2rem 1rem}
+h1{margin:0 0 .25rem}
+form{display:flex;gap:.5rem;flex-wrap:wrap;margin:1.5rem 0}
+input,button{font:inherit;padding:.7rem 1rem;border:1px solid var(--line);border-radius:6px}
+input{flex:1;min-width:14rem;background:var(--card);color:var(--ink)}
+button{background:#2547b8;color:#fff;cursor:pointer}
+table{width:100%;border-collapse:collapse;background:var(--card)}
+th,td{text-align:left;vertical-align:top;padding:.6rem .8rem;border:1px solid var(--line);overflow-wrap:anywhere}
+th{width:11rem}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+#verdict{font-size:1.3rem;font-weight:600}
+pre{overflow:auto;background:var(--card);padding:1rem}
+</style>
+</head>
+<body>
+<main>
+<h1>Post Quantum Cryptography checker</h1>
+<p>See whether a server supports X25519MLKEM768 over TLS 1.3 (port 443).</p>
+<form id="f">
+<input id="host" aria-label="Domain name or FQDN" placeholder="my.idfcbank.com" required>
+<button id="btn">Check server</button>
+</form>
+<p id="verdict" role="status"></p>
+<table id="table" hidden><tbody></tbody></table>
+<details id="details" hidden><summary>Raw OpenSSL output</summary><pre id="raw"></pre></details>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+$('f').onsubmit = async e => {
+  e.preventDefault();
+  $('btn').disabled = true;
+  $('table').hidden = $('details').hidden = true;
+  $('verdict').className = '';
+  $('verdict').textContent = 'Checking…';
+  try {
+    const r = await fetch('/api/check?host=' + encodeURIComponent($('host').value));
+    if (!(r.headers.get('content-type') || '').includes('application/json'))
+      throw new Error(`The backend did not answer (HTTP ${r.status}).`);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    const partial = d.pqc && (d.older.length || d.unknown.length);
+    $('verdict').textContent = partial ? '⚠️ Post-quantum key exchange supported (partially compliant: '
+        + (d.older.length ? 'older TLS versions are enabled)' : 'older TLS versions could not be checked)')
+      : d.pqc ? '✅ Post-quantum key exchange supported'
+      : d.connected ? '❌ TLS 1.3 works, but X25519MLKEM768 was not negotiated'
+      : '❌ TLS 1.3 connection failed';
+    $('verdict').className = partial ? 'warn' : d.pqc ? 'ok' : 'bad';
+    const rows = [['Domain', d.host], ['IP address', d.ip],
+      ['Connection', d.connected ? 'Established' : 'Failed'], ['Protocol version', d.protocol],
+      ['Ciphersuite', d.cipher], ['Peer certificate', d.certificate], ['Hash used', d.hash],
+      ['Signature type', d.signature], ['Verification', d.verification], ['Key exchange group', d.group]];
+    $('table').tBodies[0].replaceChildren(...rows.map(([k, v]) => {
+      const tr = document.createElement('tr');
+      const th = document.createElement('th'), td = document.createElement('td');
+      th.textContent = k; td.textContent = v || '—';
+      tr.append(th, td);
+      return tr;
+    }));
+    $('raw').textContent = d.raw;
+    $('table').hidden = $('details').hidden = false;
+  } catch (err) {
+    $('verdict').className = 'bad';
+    $('verdict').textContent = err.message;
+  }
+  $('btn').disabled = false;
+};
+</script>
+</body>
+</html>
